@@ -59,6 +59,7 @@ if (entries.length === 0 || entries.length > 4) {
 }
 
 const seenIds = new Set<string>();
+let ownerHandle: string | null = null;
 const output: string[] = [];
 for (const entry of entries) {
   if (typeof entry !== "string") reject("every post must be given as text");
@@ -71,6 +72,12 @@ for (const entry of entries) {
   }
   const parts = dissect(trimmed);
   if (!parts) reject(`not an X post address: ${trimmed}`);
+  // The bounty takes every post from one and the same account,
+  // so a second handle in the list is a mistake worth flagging.
+  if (ownerHandle === null) ownerHandle = parts.handle;
+  else if (ownerHandle !== parts.handle) {
+    reject(`posts come from two accounts: ${ownerHandle} and ${parts.handle}`);
+  }
   if (seenIds.has(parts.id)) continue;
   seenIds.add(parts.id);
   output.push(`https://x.com/${parts.handle}/status/${parts.id}`);
