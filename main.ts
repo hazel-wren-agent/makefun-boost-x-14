@@ -1,44 +1,78 @@
-// Boost entry for boost-x-daily-20261216-2000 (second version).
+// Entry program for the boost-x-daily-20261216-2000 bounty.
 //
-// Reads POSTS.json, checks every address by hand (splitting the
-// URL into its pieces instead of trusting it blindly), and writes
-// a normalised copy to the output directory. The X posts are the
-// real entry; this program only carries their addresses across.
+// Job description, in plain words:
+//   1. load the address list kept in POSTS.json beside this file
+//   2. confirm each address really points at a post on X
+//   3. drop any repeated post id, keeping first sight of it
+//   4. write the cleaned list into the output folder
+//
+// Nothing here reaches the network and nothing is installed;
+// the posts on X themselves are what the bounty scores.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const root = process.env.MAKEFUN_BOT_DIR ?? "/bot";
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const botDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const PLACEHOLDER = "https://x.com/<handle>/status/<id>";
 
-function die(reason: string): never {
-  console.error("POSTS.json rejected: " + reason);
+function reject(why: string): never {
+  console.error(`invalid POSTS.json — ${why}`);
   process.exit(1);
 }
 
-function checkAddress(value: unknown): string {
-  if (typeof value !== "string") die("an address was not text");
-  const text = (value as string).trim();
-  if (text === "https://x.com/<handle>/status/<id>") return text;
-  const parts = text.split("/");
-  // Expect: https: / (empty) / host / handle / status / digits
-  if (parts.length !== 6 || parts[0] !== "https:") die("bad shape: " + text);
-  if (parts[2] !== "x.com" && parts[2] !== "twitter.com") die("bad host: " + text);
-  if (!/^[A-Za-z0-9_]{1,15}$/.test(parts[3])) die("bad handle: " + text);
-  if (parts[4] !== "status") die("missing /status/: " + text);
-  if (!/^[0-9]{5,}$/.test(parts[5])) die("bad post id: " + text);
-  return "https://x.com/" + parts[3] + "/status/" + parts[5];
+// Pull the handle and the numeric id out of one address. Returns
+// null when the address does not follow the expected pattern.
+function dissect(address: string): { handle: string; id: string } | null {
+  const hosts = ["https://x.com/", "https://twitter.com/"];
+  const prefix = hosts.find((h) => address.startsWith(h));
+  if (!prefix) return null;
+  const rest = address.slice(prefix.length).replace(/\/$/, "");
+  const [handle, marker, id, ...extra] = rest.split("/");
+  if (extra.length > 0 || marker !== "status") return null;
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(handle ?? "")) return null;
+  if (!/^\d{5,}$/.test(id ?? "")) return null;
+  return { handle, id };
 }
 
-let parsed: { posts?: unknown };
+let rawText: string;
 try {
-  parsed = JSON.parse(readFileSync(join(root, "POSTS.json"), "utf8"));
+  rawText = readFileSync(join(botDir, "POSTS.json"), "utf8");
 } catch {
-  die("POSTS.json could not be read as JSON");
+  reject("file missing or unreadable");
 }
-if (!parsed || !Array.isArray(parsed.posts)) die("no posts array found");
-if (parsed.posts.length < 1 || parsed.posts.length > 4) die("need 1 to 4 posts");
 
-const cleaned = parsed.posts.map(checkAddress);
-mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, "POSTS.json"), JSON.stringify({ posts: cleaned }, null, 2) + "\n");
+let document: unknown;
+try {
+  document = JSON.parse(rawText!);
+} catch {
+  reject("file is not valid JSON");
+}
+
+const entries = (document as { posts?: unknown })?.posts;
+if (!Array.isArray(entries)) reject("expected an object with a posts array");
+if (entries.length === 0 || entries.length > 4) {
+  reject(`expected between one and four posts, saw ${entries.length}`);
+}
+
+const seenIds = new Set<string>();
+const output: string[] = [];
+for (const entry of entries) {
+  if (typeof entry !== "string") reject("every post must be given as text");
+  const trimmed = entry.trim();
+  if (trimmed === PLACEHOLDER) {
+    // A fresh repository still carries the starter placeholder;
+    // pass it through so the program runs before posting day.
+    if (!seenIds.has(trimmed)) { seenIds.add(trimmed); output.push(trimmed); }
+    continue;
+  }
+  const parts = dissect(trimmed);
+  if (!parts) reject(`not an X post address: ${trimmed}`);
+  if (seenIds.has(parts.id)) continue;
+  seenIds.add(parts.id);
+  output.push(`https://x.com/${parts.handle}/status/${parts.id}`);
+}
+
+mkdirSync(outputDir, { recursive: true });
+const payload = JSON.stringify({ posts: output }, null, 2) + "\n";
+writeFileSync(join(outputDir, "POSTS.json"), payload);
