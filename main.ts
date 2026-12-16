@@ -23,11 +23,14 @@ function reject(why: string): never {
 
 // Pull the handle and the numeric id out of one address. Returns
 // null when the address does not follow the expected pattern.
+// A query string or fragment after the id is ignored, the way
+// the bounty rules say such addresses are read.
 function dissect(address: string): { handle: string; id: string } | null {
   const hosts = ["https://x.com/", "https://twitter.com/"];
   const prefix = hosts.find((h) => address.startsWith(h));
   if (!prefix) return null;
-  const rest = address.slice(prefix.length).replace(/\/$/, "");
+  const bare = address.split(/[?#]/, 1)[0];
+  const rest = bare.slice(prefix.length).replace(/\/$/, "");
   const [handle, marker, id, ...extra] = rest.split("/");
   if (extra.length > 0 || marker !== "status") return null;
   if (!/^[A-Za-z0-9_]{1,15}$/.test(handle ?? "")) return null;
